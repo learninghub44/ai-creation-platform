@@ -1,0 +1,310 @@
+// AI Creation Platform - Prisma schema
+// Postgres (Neon). Platform data only - generated apps get their own DB choice.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  EXPIRED
+}
+
+enum BillingProvider {
+  PAYSTACK
+  PAYHERO
+}
+
+enum ProjectType {
+  WEBSITE
+  SAAS
+  APP
+  CONTENT
+  IMAGE
+  VIDEO
+  BRAND
+  DOCUMENT
+}
+
+enum ProjectStatus {
+  DRAFT
+  GENERATING
+  READY
+  FAILED
+  ARCHIVED
+}
+
+enum ExportTarget {
+  ZIP
+  GITHUB
+  VERCEL
+  CLOUDFLARE_PAGES
+  NETLIFY
+  RAILWAY
+  RENDER
+  DOCKER
+  DOCKER_COMPOSE
+}
+
+enum AssetType {
+  IMAGE
+  DOCUMENT
+  VIDEO
+  CODE_BUNDLE
+  LOGO
+}
+
+// ---------- Core tables ----------
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  passwordHash      String
+  fullName          String
+  emailVerified     Boolean   @default(false)
+  emailVerifyToken  String?
+  resetToken        String?
+  resetTokenExpiry  DateTime?
+  avatarUrl         String?
+
+  memberships       WorkspaceMember[]
+  conversations     Conversation[]
+  aiUsage           AiUsage[]
+  auditLogs         AuditLog[]
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  @@index([email])
+  @@index([deletedAt])
+}
+
+model Workspace {
+  id            String    @id @default(cuid())
+  name          String
+  slug          String    @unique
+  ownerId       String
+
+  members       WorkspaceMember[]
+  projects      Project[]
+  billing       Billing?
+  templates     Template[]
+  auditLogs     AuditLog[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  @@index([slug])
+  @@index([ownerId])
+  @@index([deletedAt])
+}
+
+model WorkspaceMember {
+  id            String    @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role          Role      @default(MEMBER)
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model Project {
+  id            String        @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name          String
+  type          ProjectType
+  status        ProjectStatus @default(DRAFT)
+  prompt        String
+  spec          Json?         // structured plan produced by the Planner
+  targetDb      String?       // chosen DB for generated app (supabase/postgres/neon/firebase/mongodb/mysql/sqlite)
+
+  assets        Asset[]
+  conversations Conversation[]
+  versions      VersionHistory[]
+  exports       ExportJob[]
+  aiUsage       AiUsage[]
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+
+  @@index([workspaceId])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+model Conversation {
+  id          String    @id @default(cuid())
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        String    // "user" | "assistant" | "planner" | "system"
+  content     String
+  modelUsed   String?   // model chosen via OmniRoute for this turn
+
+  createdAt   DateTime  @default(now())
+
+  @@index([projectId])
+  @@index([userId])
+}
+
+model Asset {
+  id            String    @id @default(cuid())
+  projectId     String
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type          AssetType
+  cloudinaryId  String?
+  url           String
+  metadata      Json?
+
+  createdAt     DateTime  @default(now())
+  deletedAt     DateTime?
+
+  @@index([projectId])
+  @@index([deletedAt])
+}
+
+model VersionHistory {
+  id          String    @id @default(cuid())
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versionNo   Int
+  snapshot    Json      // diff or full snapshot of generated spec/code manifest
+  note        String?
+
+  createdAt   DateTime  @default(now())
+
+  @@unique([projectId, versionNo])
+  @@index([projectId])
+}
+
+model ExportJob {
+  id          String        @id @default(cuid())
+  projectId   String
+  project     Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  target      ExportTarget
+  status      ProjectStatus @default(DRAFT)
+  resultUrl   String?
+  errorMsg    String?
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([projectId])
+}
+
+model Template {
+  id            String    @id @default(cuid())
+  workspaceId   String?
+  workspace     Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name          String
+  type          ProjectType
+  isPublic      Boolean   @default(false)
+  spec          Json
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  @@index([workspaceId])
+  @@index([type])
+}
+
+model Billing {
+  id                    String              @id @default(cuid())
+  workspaceId           String              @unique
+  workspace             Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  provider              BillingProvider      @default(PAYSTACK)
+  customerRef           String?             // Paystack/PayHero customer id
+  planCode              String?
+  status                SubscriptionStatus  @default(TRIALING)
+  currentPeriodEnd      DateTime?
+
+  transactions          Transaction[]
+
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@index([workspaceId])
+}
+
+model Transaction {
+  id            String    @id @default(cuid())
+  billingId     String
+  billing       Billing   @relation(fields: [billingId], references: [id], onDelete: Cascade)
+  provider      BillingProvider
+  reference     String    @unique
+  amountKes     Int       // stored in cents/kobo-equivalent smallest unit
+  currency      String    @default("KES")
+  status        String    // pending | success | failed
+  rawPayload    Json?
+
+  createdAt     DateTime  @default(now())
+
+  @@index([billingId])
+  @@index([reference])
+}
+
+model AiUsage {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId     String?
+  project       Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  provider      String    // resolved via OmniRoute e.g. "groq/llama-3.3-70b"
+  taskType      String    // "plan" | "generate_code" | "generate_content" | "generate_image" | ...
+  promptTokens  Int       @default(0)
+  outputTokens  Int       @default(0)
+  costUsd       Decimal?  @db.Decimal(10, 6)
+
+  createdAt     DateTime  @default(now())
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id            String    @id @default(cuid())
+  workspaceId   String?
+  workspace     Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  userId        String?
+  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action        String
+  targetType    String?
+  targetId      String?
+  metadata      Json?
+
+  createdAt     DateTime  @default(now())
+
+  @@index([workspaceId])
+  @@index([userId])
+  @@index([createdAt])
+}
